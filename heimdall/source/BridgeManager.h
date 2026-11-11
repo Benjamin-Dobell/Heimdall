@@ -160,6 +160,7 @@ namespace Heimdall
 			bool RequestDeviceType(unsigned int request, int *result) const;
 
 			bool SendPitData(const libpit::PitData *pitData) const;
+			bool SendPitDataRaw(const unsigned char *data, unsigned int size) const;
 			int ReceivePitFile(unsigned char **pitBuffer) const;
 			int DownloadPitFile(unsigned char **pitBuffer) const; // Thin wrapper around ReceivePitFile() with additional logging.
 

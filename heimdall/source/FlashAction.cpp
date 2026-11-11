@@ -232,11 +232,20 @@ static bool setupPartitionFlashInfo(const vector<PartitionFile>& partitionFiles,
 	return (true);
 }
 
+// The PIT as read from disk, signature trailer intact. Kept only when repartitioning, because
+// PitData::Pack() cannot reproduce Samsung's RSA trailer.
+static unsigned char *g_rawPitBuffer = nullptr;
+static unsigned int g_rawPitSize = 0;
+
 static bool flashPitData(BridgeManager *bridgeManager, const PitData *pitData)
 {
 	Interface::Print("Uploading PIT\n");
 
-	if (bridgeManager->SendPitData(pitData))
+	bool uploaded = (g_rawPitBuffer != nullptr)
+		? bridgeManager->SendPitDataRaw(g_rawPitBuffer, g_rawPitSize)
+		: bridgeManager->SendPitData(pitData);
+
+	if (uploaded)
 	{
 		Interface::Print("PIT upload successful\n\n");
 		return (true);
@@ -335,7 +344,16 @@ static PitData *getPitData(BridgeManager *bridgeManager, FILE *pitFile, bool rep
 			localPitData = new PitData();
 			localPitData->Unpack(pitFileBuffer);
 
-			delete [] pitFileBuffer;
+			if (repartition && g_rawPitBuffer == nullptr)
+			{
+				// Ship the file verbatim: the bootloader verifies the RSA trailer that Pack() drops.
+				g_rawPitBuffer = pitFileBuffer;
+				g_rawPitSize = localPitFileSize;
+			}
+			else
+			{
+				delete [] pitFileBuffer;
+			}
 		}
 		else
 		{

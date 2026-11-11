@@ -888,6 +888,96 @@ bool BridgeManager::SendPitData(const PitData *pitData) const
 	return (true);
 }
 
+// Samsung signs the PIT file with an RSA-2048 trailer (signature at size - 0x100) and the
+// bootloader verifies it before touching the partition table. SendPitData() rebuilds the
+// structure from parsed fields via PitData::Pack(), which zeroes that trailer, so the device
+// NAKs the end-of-transfer and prints SECURE CHECK FAIL : PIT. This variant ships the file
+// exactly as Samsung built it.
+bool BridgeManager::SendPitDataRaw(const unsigned char *data, unsigned int size) const
+{
+	PitFilePacket *pitFilePacket = new PitFilePacket(PitFilePacket::kRequestFlash);
+	bool success = SendPacket(pitFilePacket);
+	delete pitFilePacket;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to initialise PIT file transfer!\n");
+		return (false);
+	}
+
+	PitFileResponse *pitFileResponse = new PitFileResponse();
+	success = ReceivePacket(pitFileResponse);
+	delete pitFileResponse;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to confirm transfer initialisation!\n");
+		return (false);
+	}
+
+	FlashPartPitFilePacket *flashPartPitFilePacket = new FlashPartPitFilePacket(size);
+	success = SendPacket(flashPartPitFilePacket);
+	delete flashPartPitFilePacket;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to send PIT file part information!\n");
+		return (false);
+	}
+
+	pitFileResponse = new PitFileResponse();
+	success = ReceivePacket(pitFileResponse);
+	delete pitFileResponse;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to confirm sending of PIT file part information!\n");
+		return (false);
+	}
+
+	SendFilePartPacket *sendFilePartPacket = new SendFilePartPacket(const_cast<unsigned char *>(data), size);
+	success = SendPacket(sendFilePartPacket);
+	delete sendFilePartPacket;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to send file part packet!\n");
+		return (false);
+	}
+
+	pitFileResponse = new PitFileResponse();
+	success = ReceivePacket(pitFileResponse);
+	delete pitFileResponse;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to receive PIT file part response!\n");
+		return (false);
+	}
+
+	EndPitFileTransferPacket *endPitFileTransferPacket = new EndPitFileTransferPacket(size);
+	success = SendPacket(endPitFileTransferPacket);
+	delete endPitFileTransferPacket;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to send end PIT file transfer packet!\n");
+		return (false);
+	}
+
+	pitFileResponse = new PitFileResponse();
+	success = ReceivePacket(pitFileResponse);
+	delete pitFileResponse;
+
+	if (!success)
+	{
+		Interface::PrintError("Failed to confirm end of PIT file transfer!\n");
+		return (false);
+	}
+
+	return (true);
+}
+
 int BridgeManager::ReceivePitFile(unsigned char **pitBuffer) const
 {
 	*pitBuffer = nullptr;
