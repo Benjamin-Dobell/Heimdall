@@ -34,7 +34,7 @@ namespace Heimdall
 
 		public:
 
-			SendFilePartResponse() : ResponsePacket(ResponsePacket::kResponseTypeSendFilePart)
+			SendFilePartResponse() : ResponsePacket(ResponsePacket::kResponseTypeSendFilePart), partIndex(0)
 			{
 			}
 
@@ -45,12 +45,12 @@ namespace Heimdall
 
 			bool Unpack(void)
 			{
-				if (!ResponsePacket::Unpack())
-					return (false);
-
+				// Populate partIndex even on a response-type mismatch, so
+				// callers can inspect it (some bootloaders ack part 0 with
+				// kResponseTypeFileTransfer instead of kResponseTypeSendFilePart).
 				partIndex = UnpackInteger(ResponsePacket::kDataSize);
-				
-				return (true);
+
+				return (ResponsePacket::Unpack());
 			}
 	};
 }
