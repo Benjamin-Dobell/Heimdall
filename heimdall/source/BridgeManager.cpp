@@ -1090,6 +1090,10 @@ bool BridgeManager::SendFile(FILE *file, unsigned int destination, unsigned int 
 			// NOTE: This empty transfer thing is entirely ridiculous, but sadly it seems to be required.
 			int sendEmptyTransferFlags = (filePartIndex == 0) ? kEmptyTransferNone : kEmptyTransferBefore;
 
+			// SendFilePartPacket advances the file position, so remember
+			// where this part starts in case it has to be resent.
+			auto partFilePos = FileTell(file);
+
 			// Send
 			SendFilePartPacket *sendFilePartPacket = new SendFilePartPacket(file, fileTransferPacketSize);
 			success = SendPacket(sendFilePartPacket, kDefaultTimeoutSend, sendEmptyTransferFlags);
@@ -1106,8 +1110,21 @@ bool BridgeManager::SendFile(FILE *file, unsigned int destination, unsigned int 
 			SendFilePartResponse *sendFilePartResponse = new SendFilePartResponse();
 			success = ReceivePacket(sendFilePartResponse);
 			int receivedPartIndex = sendFilePartResponse->GetPartIndex();
+			unsigned int receivedResponseType = sendFilePartResponse->GetResponseType();
 
 			delete sendFilePartResponse;
+
+			// Some bootloaders (e.g. SM-A510F S-Boot) ack part 0 with a
+			// kResponseTypeFileTransfer (0x66) packet instead of a
+			// kResponseTypeSendFilePart (0x00) packet, and then expect
+			// part 1 next. Accept it as the ack for part 0; treating it
+			// as an error makes the retry below resend the wrong part.
+			if (!success && filePartIndex == 0 && receivedPartIndex == 0 &&
+			    receivedResponseType == ResponsePacket::kResponseTypeFileTransfer)
+			{
+				Interface::PrintWarning("Device acked file part 0 with a file-transfer response instead of a send-file-part response. Continuing...\n");
+				success = true;
+			}
 
 			if (!success)
 			{
@@ -1119,7 +1136,10 @@ bool BridgeManager::SendFile(FILE *file, unsigned int destination, unsigned int 
 					Interface::PrintErrorSameLine("\n");
 					Interface::PrintError("Retrying...");
 
-					// Send
+					// Resend this same part. Without rewinding, the
+					// retry would send the next part's data while the
+					// device still expects this one.
+					FileSeek(file, partFilePos, SEEK_SET);
 					sendFilePartPacket = new SendFilePartPacket(file, fileTransferPacketSize);
 					success = SendPacket(sendFilePartPacket, kDefaultTimeoutSend, sendEmptyTransferFlags);
 					delete sendFilePartPacket;
@@ -1134,19 +1154,30 @@ bool BridgeManager::SendFile(FILE *file, unsigned int destination, unsigned int 
 					// Response
 					sendFilePartResponse = new SendFilePartResponse();
 					success = ReceivePacket(sendFilePartResponse);
-					unsigned int receivedPartIndex = sendFilePartResponse->GetPartIndex();
+					receivedPartIndex = sendFilePartResponse->GetPartIndex();
+					receivedResponseType = sendFilePartResponse->GetResponseType();
 
 					delete sendFilePartResponse;
 
-					if (receivedPartIndex != filePartIndex)
+					// See the part 0 ack comment above.
+					if (!success && filePartIndex == 0 && receivedPartIndex == 0 &&
+					    receivedResponseType == ResponsePacket::kResponseTypeFileTransfer)
 					{
-						Interface::PrintErrorSameLine("\n");
-						Interface::PrintError("Expected file part index: %d Received: %d\n", filePartIndex, receivedPartIndex);
-						return (false);
+						Interface::PrintWarning("Device acked file part 0 with a file-transfer response instead of a send-file-part response. Continuing...\n");
+						success = true;
 					}
 
 					if (success)
+					{
+						if (receivedPartIndex != filePartIndex)
+						{
+							Interface::PrintErrorSameLine("\n");
+							Interface::PrintError("Expected file part index: %d Received: %d\n", filePartIndex, receivedPartIndex);
+							return (false);
+						}
+
 						break;
+					}
 				}
 
 				if (!success)
